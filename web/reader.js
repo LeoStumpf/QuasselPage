@@ -11,6 +11,7 @@ const store = {
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("Anmeldung nötig"); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
 }
@@ -28,36 +29,74 @@ let follow = true;
 let suffixChars = [];
 let toc = [];            // [{title, depth, sid, page}]
 
-// ----------------------------------------------------------------- player position (right / bottom)
-const narrow = matchMedia("(max-width: 960px)");
+// ----------------------------------------------------------------- layout (landscape / portrait)
+// "compact" = phones and tablets in portrait (or any narrow window): the player is docked at the
+// bottom with large touch controls, page thumbnails and the side panel become drawers.
+// Keep these queries in sync with app.css.
+const COMPACT = "(max-width: 960px), (orientation: portrait)";
+const compact = matchMedia(COMPACT);
+const tiny = matchMedia("(max-width: 600px), (max-height: 520px)");   // keep in sync with app.css
 let playerPos = store.get("quasselpage.playerpos", "right") === "bottom" ? "bottom" : "right";
 
 function placePlayer() {
-  const pos = narrow.matches ? "bottom" : playerPos;
+  const pos = compact.matches ? "bottom" : playerPos;
   const pl = $("#pl");
   if (pos === "bottom") $("#dock").appendChild(pl); else $("#slot").appendChild(pl);
   document.querySelectorAll(".playerpos button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pos === playerPos)));
+  if (pos !== "bottom") showRatePop(false);
 }
 document.querySelectorAll(".playerpos button").forEach((b) => b.addEventListener("click", () => {
   playerPos = b.dataset.pos;
   store.set("quasselpage.playerpos", playerPos);
   placePlayer();
 }));
-narrow.addEventListener("change", placePlayer);
-placePlayer();
 
-$("#sidetoggle").addEventListener("click", () => {
-  const open = !$("#side").classList.contains("open");
-  $("#side").classList.toggle("open", open);
-  $("#sidetoggle").setAttribute("aria-expanded", String(open));
-});
-document.addEventListener("click", (e) => {
-  if (!narrow.matches || !$("#side").classList.contains("open")) return;
-  if (!e.target.closest("#side, #sidetoggle")) {
-    $("#side").classList.remove("open");
-    $("#sidetoggle").setAttribute("aria-expanded", "false");
+// On small screens the view options (zoom, autoscroll, …) move from the top bar into the side drawer.
+const optEls = [...document.querySelectorAll(".topbar .opt")];
+function placeOptions() {
+  const slot = $("#optslot");
+  if (tiny.matches) optEls.forEach((el) => slot.appendChild(el));
+  else optEls.forEach((el) => $(".topbar").insertBefore(el, $(".topbar .playerpos")));
+  slot.hidden = !tiny.matches;
+}
+
+const drawers = { side: ["#side", "#sidetoggle"], thumbs: ["#thumbs", "#thumbtoggle"] };
+function setDrawer(name, open) {
+  for (const [n, [panel, btn]] of Object.entries(drawers)) {
+    const on = open && n === name && compact.matches;
+    $(panel).classList.toggle("open", on);
+    $(btn).setAttribute("aria-expanded", String(on));
   }
+  $("#scrim").hidden = !(open && compact.matches);
+}
+const isOpen = (name) => $(drawers[name][0]).classList.contains("open");
+$("#sidetoggle").addEventListener("click", () => setDrawer("side", !isOpen("side")));
+$("#thumbtoggle").addEventListener("click", () => setDrawer("thumbs", !isOpen("thumbs")));
+$("#sideclose").addEventListener("click", () => setDrawer("side", false));
+$("#scrim").addEventListener("click", () => setDrawer(null, false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { setDrawer(null, false); showRatePop(false); }
 });
+
+// tempo popover of the bottom player
+function showRatePop(on) {
+  $("#ratepop").hidden = !on;
+  $("#ratebtn").setAttribute("aria-expanded", String(on));
+}
+$("#ratebtn").addEventListener("click", () => showRatePop($("#ratepop").hidden));
+document.addEventListener("click", (e) => {
+  if (!$("#ratepop").hidden && !e.target.closest("#ratepop, #ratebtn")) showRatePop(false);
+});
+
+function applyLayout() {
+  document.documentElement.classList.toggle("compact", compact.matches);
+  placePlayer();
+  placeOptions();
+  if (!compact.matches) setDrawer(null, false);
+}
+compact.addEventListener("change", applyLayout);
+tiny.addEventListener("change", applyLayout);
+applyLayout();
 
 // ----------------------------------------------------------------- PDF view
 const pdfView = {
@@ -103,7 +142,7 @@ const pdfView = {
       const pg = { i, div, canvas: div.firstChild, hl: div.children[1], rendered: 0, task: null, visible: false };
       this.pages.push(pg);
       div.addEventListener("click", (e) => this.click(pg, e));
-      div.addEventListener("mousemove", (e) => this.hover(pg, e));
+      div.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") this.hover(pg, e); });
       div.addEventListener("mouseleave", () => this.clearHover());
       this.observer.observe(div);
     });
@@ -125,6 +164,7 @@ const pdfView = {
   initThumbs() {
     const rail = $("#thumbs");
     rail.hidden = false;
+    $("#reader").classList.add("hasthumbs");
     const tobs = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const t = this.thumbs[e.target.dataset.p];
@@ -137,7 +177,11 @@ const pdfView = {
       b.dataset.p = i;
       b.setAttribute("aria-label", `Zu Seite ${i + 1}`);
       b.innerHTML = `<span class="tp" style="height:${Math.round((62 * sz.h) / sz.w)}px"><canvas></canvas></span>${i + 1}`;
-      b.onclick = () => { stopFollowing(true); view.scrollTo({ top: this.pages[i].div.offsetTop - 40, behavior: "smooth" }); };
+      b.onclick = () => {
+        stopFollowing(true);
+        setDrawer("thumbs", false);
+        view.scrollTo({ top: this.pages[i].div.offsetTop - 40, behavior: "smooth" });
+      };
       rail.appendChild(b);
       this.thumbs.push({ i, b, canvas: b.querySelector("canvas"), done: false, busy: false });
       tobs.observe(b);
@@ -258,7 +302,7 @@ const pdfView = {
   layout() {
     const maxW = Math.max(...this.sizes.map((s) => s.w));
     const maxH = Math.max(...this.sizes.map((s) => s.h));
-    const availW = Math.min(view.clientWidth - 40, 1100);
+    const availW = Math.min(view.clientWidth - (compact.matches ? 16 : 40), 1100);
     const base = this.fit === "page" ? Math.min(availW / maxW, (view.clientHeight - 72) / maxH) : availW / maxW;
     const scale = Math.max(0.1, base * this.zoom);
     $("#zval").textContent = `${Math.round(this.zoom * 100)} %`;
@@ -457,7 +501,8 @@ const origView = {
       if (a && e.button === 1) { e.preventDefault(); openExternal(a.href); }
     }, true);
     let raf = 0, last = null;
-    d.addEventListener("mousemove", (e) => {
+    d.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
       last = e;
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.hover(last); });
     });
@@ -693,7 +738,7 @@ function setToc(items) {
       pg.textContent = it.page + 1;
       b.appendChild(pg);
     }
-    b.onclick = () => jumpTo(it.sid);
+    b.onclick = () => { jumpTo(it.sid); setDrawer("side", false); };
     box.appendChild(b);
   });
   $("#tocsec").hidden = !items.length;
@@ -811,22 +856,32 @@ async function pollProgress() {
   } catch { /* server gone */ }
 }
 
+const fmtRate = (r) => `${String(r).replace(".", ",")}×`;
+
 function setupRates(current) {
-  const box = $("#rates");
-  box.innerHTML = "";
-  for (const r of RATES) {
-    const b = document.createElement("button");
-    b.textContent = `${String(r).replace(".", ",")}×`;
-    b.dataset.r = r;
-    b.setAttribute("aria-pressed", String(r === current));
-    b.onclick = () => {
-      player.setRate(r);
-      box.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(+x.dataset.r === r)));
-      post("/api/settings", { rate: r }).catch(() => {});
-      showState();
-    };
-    box.appendChild(b);
+  const boxes = [$("#rates"), $("#rates2")];
+  const mark = (r) => {
+    document.querySelectorAll(".rates button").forEach((x) => x.setAttribute("aria-pressed", String(+x.dataset.r === r)));
+    $("#ratebtn").textContent = fmtRate(r);
+    $("#ratebtn").setAttribute("aria-label", `Tempo ${fmtRate(r)}`);
+  };
+  for (const box of boxes) {
+    box.innerHTML = "";
+    for (const r of RATES) {
+      const b = document.createElement("button");
+      b.textContent = fmtRate(r);
+      b.dataset.r = r;
+      b.onclick = () => {
+        player.setRate(r);
+        mark(r);
+        if (box.id === "rates2") showRatePop(false);
+        post("/api/settings", { rate: r }).catch(() => {});
+        showState();
+      };
+      box.appendChild(b);
+    }
   }
+  mark(current);
 }
 
 async function main() {
@@ -935,8 +990,33 @@ async function main() {
     navigator.mediaSession.setActionHandler("seekbackward", () => player.seek(-15));
   }
 
+  androidBridge();
   showState();
   setInterval(pollProgress, 5000);
+}
+
+// Android app (android/): the page tells the app whether it is reading, so the app keeps
+// running with the screen off (foreground service + media notification). The notification
+// and headset buttons come back through window.quasselRemote. No-op in normal browsers.
+function androidBridge() {
+  const droid = window.QuasselAndroid;
+  if (!droid) return;
+  const report = () => {
+    try { droid.playback(player.playing, meta.title, sentences[player.sid]?.text || ""); } catch { /* app gone */ }
+  };
+  player.addEventListener("state", report);
+  player.addEventListener("sentence", report);
+  const cmds = {
+    toggle: () => { follow = true; player.toggle(); },
+    play: () => { if (!player.playing) { follow = true; player.toggle(); } },
+    pause: () => player.pause(),
+    next: () => player.next(),
+    prev: () => player.prev(),
+    fwd: () => player.seek(15),
+    back: () => player.seek(-15),
+  };
+  window.quasselRemote = (cmd) => cmds[cmd]?.();
+  addEventListener("pagehide", () => { try { droid.playback(false, "", ""); } catch { /* app gone */ } });
 }
 
 main().catch((e) => {

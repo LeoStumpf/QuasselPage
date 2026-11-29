@@ -48,7 +48,7 @@ class Engine:
 
     def __init__(self, threads: int | None = None):
         self.model = None
-        self.threads = threads or max(1, (os.cpu_count() or 4) // 2)
+        self.threads = threads or int(os.environ.get("QUASSELPAGE_THREADS") or 0) or max(1, (os.cpu_count() or 4) // 2)
         self.last_used = 0.0
 
     def load(self):

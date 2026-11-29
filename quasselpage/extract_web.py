@@ -12,6 +12,9 @@ from lxml import html as lhtml
 from .segment import normalize, split_sentences
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+# some sites (e.g. Wikipedia) reject a browser UA from a non-browser client and want an
+# honest one with contact info (https://w.wiki/4wJS)
+UA_HONEST = "QuasselPage/0.1 (+https://github.com/LeoStumpf/QuasselPage)"
 BLOCKS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "dd", "dt", "figcaption", "td", "th", "div"}
 
 
@@ -85,8 +88,11 @@ def from_html(raw_html: str, url: str | None = None, lang: str = "en") -> dict:
 
 
 def _get(url: str, timeout: float = 30) -> httpx.Response:
-    r = httpx.get(url, headers={"User-Agent": UA, "Accept-Language": "en,de;q=0.8"},
-                  follow_redirects=True, timeout=timeout)
+    for ua in (UA, UA_HONEST):
+        r = httpx.get(url, headers={"User-Agent": ua, "Accept-Language": "en,de;q=0.8"},
+                      follow_redirects=True, timeout=timeout)
+        if r.status_code not in (403, 429):
+            break
     r.raise_for_status()
     return r
 

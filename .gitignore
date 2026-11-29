@@ -18,3 +18,12 @@ data/
 samples/
 .env
 TTS-FAVORIT.md
+
+# Android app: own build with the server access built in, signing, outputs
+.env*.local
+android/key.properties
+*.jks
+*.keystore
+*.apk
+# private notes for Claude (symlink to ~/.config/quasselpage)
+CLAUDE.local.md

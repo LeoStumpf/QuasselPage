@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- notification icon: book with sound waves, white on transparent -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="64" android:viewportHeight="64">
+    <group android:translateY="-2.5" android:translateX="-0.5">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M8,20c7,-3 14,-3 21,1v28c-7,-4 -14,-4 -21,-1z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M30.5,20.2c4.5,-2.4 9,-2.8 13.5,-1.6v28c-4.5,-1.3 -9,-0.9 -13.5,1.6z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M48,25c3,3 3,11 0,14" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M53,20c6,6 6,18 0,24" />
+    </group>
+</vector>

@@ -2,7 +2,8 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E6B55">
 <title>Reader – QuasselPage</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
@@ -10,10 +11,13 @@
 <body>
 <div class="reader" id="reader">
   <header class="topbar">
-    <a class="btn" href="/" title="Zur Bibliothek">
+    <a class="btn backbtn" href="/" title="Zur Bibliothek" aria-label="Zur Bibliothek">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
-      Bibliothek
+      <span class="lbl">Bibliothek</span>
     </a>
+    <button class="btn icon" id="thumbtoggle" aria-label="Seitenübersicht" title="Seitenübersicht" aria-expanded="false" aria-controls="thumbs">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="3" width="7" height="9" rx="1"/><rect x="13" y="3" width="7" height="9" rx="1"/><rect x="4" y="14" width="7" height="7" rx="1"/><rect x="13" y="14" width="7" height="7" rx="1"/></svg>
+    </button>
     <div class="ttlbox">
       <div class="title" id="title">…</div>
       <div class="sub" id="sub"></div>
@@ -31,7 +35,8 @@
       <button id="fitp" title="Ganze Seite einpassen" aria-pressed="false">Ganze Seite</button>
     </div>
     <label class="chk opt" title="Beim Vorlesen automatisch mitscrollen"><input type="checkbox" id="autoscroll">mitscrollen</label>
-    <button class="btn ghost icon opt" id="pdfdark" title="PDF dunkel darstellen" aria-label="PDF dunkel darstellen">◐</button>
+    <button class="btn ghost icon opt" id="pdfdark" title="PDF dunkel darstellen" aria-label="PDF dunkel darstellen">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg><span class="lbl">PDF dunkel</span></button>
     <div class="seg playerpos" role="group" aria-label="Position des Players">
       <span>Player</span>
       <button data-pos="right" aria-pressed="true">
@@ -39,7 +44,7 @@
       <button data-pos="bottom" aria-pressed="false">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/></svg>unten</button>
     </div>
-    <button class="btn icon" id="sidetoggle" aria-label="Einstellungen und Inhalt" aria-expanded="false" aria-controls="side">
+    <button class="btn icon" id="sidetoggle" title="Einstellungen und Inhalt" aria-label="Einstellungen und Inhalt" aria-expanded="false" aria-controls="side">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
     </button>
   </header>
@@ -53,7 +58,14 @@
       <button class="btn primary follow" id="follow">↓ Zur aktuellen Stelle</button>
     </div>
     <aside class="rside" id="side">
+      <div class="drawerhead">
+        <strong>Einstellungen &amp; Inhalt</strong>
+        <button class="btn ghost icon" id="sideclose" aria-label="Schließen" title="Schließen">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
       <div id="slot"></div>
+      <section class="optbox" id="optslot" aria-label="Ansicht" hidden></section>
       <section aria-label="Tempo und Stimme">
         <h3>Tempo</h3>
         <div class="rates" id="rates"></div>
@@ -63,10 +75,11 @@
         <h3>Inhalt</h3>
         <div class="toc" id="toc"></div>
       </section>
-      <p class="hint">In einen Satz klicken → ab dort vorlesen. Kopf- und Fußzeilen sowie Seitenzahlen werden übersprungen.<br>
-        Tasten: Leertaste Start/Pause · ←/→ Satz · +/− Zoom</p>
+      <p class="hint">In einen Satz tippen bzw. klicken → ab dort vorlesen. Kopf- und Fußzeilen sowie Seitenzahlen werden übersprungen.<span class="keys"><br>
+        Tasten: Leertaste Start/Pause · ←/→ Satz · +/− Zoom</span></p>
     </aside>
   </div>
+  <div class="scrim" id="scrim" hidden></div>
   <footer class="dock" id="dock"></footer>
 
   <section class="pl" id="pl" aria-label="Player">
@@ -80,7 +93,9 @@
       <button class="cb play" id="play" title="Abspielen/Pause (Leertaste)" aria-label="Abspielen"></button>
       <button class="cb" id="next" title="Nächster Satz (→)" aria-label="Nächster Satz"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
       <button class="cb" id="fwd15" title="15 s vor" aria-label="15 Sekunden vor">+15</button>
+      <button class="cb ratebtn" id="ratebtn" title="Tempo" aria-label="Tempo" aria-expanded="false" aria-controls="ratepop">1×</button>
     </div>
+    <div class="ratepop" id="ratepop" role="group" aria-label="Tempo" hidden><div class="rates" id="rates2"></div></div>
     <div class="progress">
       <div class="pbar" id="pbar" title="Klicken, um zu springen"><i class="r" id="pr"></i><i class="h" id="ph"></i></div>
       <div class="pinfo"><span id="state"></span><span id="remain"></span></div>

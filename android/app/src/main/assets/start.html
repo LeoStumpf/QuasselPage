@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuasselPage</title>
+<style>
+  :root { --accent: #0E6B55; --deep: #0A4D3D; --ink: #17302A; --muted: #5B6F68; --bg: #F3F7F4; --panel: #FFFFFF; --line: #D5E3DC; --err: #A8322D; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 32px 20px; text-align: center; gap: 14px; }
+  .card { width: 100%; max-width: 420px; background: var(--panel); border-radius: 20px; padding: 28px 22px;
+    box-shadow: 0 2px 12px rgba(14, 107, 85, .10); display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  h1 { font-size: 22px; margin: 0; line-height: 1.25; }
+  p { margin: 0; color: var(--muted); }
+  .err { color: var(--err); font-weight: 600; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 22px; border-radius: 12px; border: 0;
+    background: var(--accent); color: #fff; width: 100%; }
+  button:active { background: var(--deep); }
+  button.plain { background: transparent; color: var(--accent); border: 2px solid var(--line); }
+  label { align-self: stretch; text-align: left; font-size: 14px; font-weight: 600; display: flex; flex-direction: column; gap: 6px; }
+  input { font: inherit; min-height: 48px; padding: 0 14px; border-radius: 12px; border: 2px solid var(--line); background: #fff; color: var(--ink); }
+  input:focus { outline: none; border-color: var(--accent); }
+  .spin { width: 44px; height: 44px; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent);
+    animation: r 0.9s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .small { font-size: 13px; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #E4EFEA; --muted: #A5B8B1; --bg: #0F1B18; --panel: #172824; --line: #2C4740; --err: #FF8A80; }
+    input { background: #0F1B18; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <svg width="72" height="72" viewBox="0 0 64 64" aria-hidden="true">
+    <rect width="64" height="64" rx="15" fill="#0E6B55"/>
+    <path d="M8 20c7-3 14-3 21 1v28c-7-4-14-4-21-1z" fill="#FFFFFF"/>
+    <path d="M29 21c5-3 10-3.5 15-2v28c-5-1.5-10-1-15 2z" fill="#D6EDE4"/>
+    <path d="M12 26h12M12 31h12M12 36h9" stroke="#9CCDB9" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M48 25c3 3 3 11 0 14" stroke="#E8B04B" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+    <path d="M53 20c6 6 6 18 0 24" stroke="#A8E6CF" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+  </svg>
+
+  <section class="card" id="loading" hidden>
+    <div class="spin" role="progressbar" aria-label="Verbinde"></div>
+    <p>Verbinde mit dem QuasselPage-Server …</p>
+  </section>
+
+  <section class="card" id="offline" hidden>
+    <h1>QuasselPage-Server nicht erreichbar</h1>
+    <p>Die App funktioniert nur im Heimnetz oder über VPN.</p>
+    <p class="small" id="offwhere"></p>
+    <p class="small err" id="offerr"></p>
+    <button id="retry" type="button">Erneut versuchen</button>
+    <button class="plain" id="change" type="button">Server ändern</button>
+  </section>
+
+  <form class="card" id="setup" hidden>
+    <h1>Mit QuasselPage verbinden</h1>
+    <p>Adresse und Passwort deines QuasselPage-Servers im Heimnetz.</p>
+    <p class="err" id="seterr" hidden></p>
+    <label>Server-Adresse
+      <input id="url" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="http://192.168.2.46:8743" autocomplete="url" required>
+    </label>
+    <label>Passwort
+      <input id="pw" type="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit">Verbinden</button>
+    <button class="plain" id="builtin" type="button" hidden>Eingebauten Zugang verwenden</button>
+  </form>
+</main>
+<script>
+  // Shown by MainActivity as start.html#loading | #offline | #setup (hash changes re-render).
+  const app = window.QuasselAndroid;
+  const $ = (s) => document.querySelector(s);
+  let timer = 0;
+
+  function render() {
+    const info = JSON.parse(app.info());
+    const mode = (location.hash || "#loading").slice(1);
+    for (const id of ["loading", "offline", "setup"]) $("#" + id).hidden = id !== mode;
+    clearInterval(timer);
+    if (mode === "offline") {
+      $("#offwhere").textContent = info.server ? "Server: " + info.server : "";
+      $("#offerr").textContent = info.error || "";
+      // comes back by itself when the network is there again (e.g. VPN switched on)
+      timer = setInterval(() => app.retry(true), 15000);
+    }
+    if (mode === "setup") {
+      $("#url").value = info.server || "";
+      $("#pw").value = "";
+      $("#seterr").textContent = info.error || "";
+      $("#seterr").hidden = !info.error;
+      $("#builtin").hidden = !(info.hasBuiltIn && !info.builtIn);
+      (info.server ? $("#pw") : $("#url")).focus();
+    }
+  }
+
+  $("#retry").onclick = () => app.retry(false);
+  $("#change").onclick = () => app.openSetup();
+  $("#builtin").onclick = () => app.resetServer();
+  $("#setup").onsubmit = (e) => { e.preventDefault(); app.saveServer($("#url").value, $("#pw").value); };
+  addEventListener("hashchange", render);
+  render();
+</script>
+</body>
+</html>

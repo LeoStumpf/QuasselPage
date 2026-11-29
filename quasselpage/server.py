@@ -1,13 +1,23 @@
-"""FastAPI app: library, import, audio delivery. Binds to localhost only."""
+"""FastAPI app: library, import, audio delivery.
+
+Desktop mode (default): only reachable as 127.0.0.1/localhost.
+Server mode (QUASSELPAGE_PASSWORD set): any host name, but every request needs the login cookie."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac
+import html
+import json
 import logging
+import os
+import posixpath
 import tempfile
 import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import extract_web
@@ -17,26 +27,62 @@ from .tts import DEFAULT_VOICE, VOICES, Renderer
 
 log = logging.getLogger("quasselpage")
 WEB = Path(__file__).resolve().parent.parent / "web"
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "testserver")
+COOKIE = "qp_session"
+PUBLIC_PATHS = ("/login", "/favicon.ico", "/static/app.css", "/static/icon.svg", "/static/vendor/fonts/")
 
 
-def create_app(library: Library | None = None, start_renderer: bool = True) -> FastAPI:
+def _session_token(password: str) -> str:
+    # changes whenever the password changes, so old logins expire with it
+    return hmac.new(password.encode(), b"quasselpage-session-v1", hashlib.sha256).hexdigest()
+
+
+def _login_page(error: str = "", nxt: str = "/") -> str:
+    err = f'<p class="login-error">{html.escape(error)}</p>' if error else ""
+    return f"""<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>QuasselPage – Anmelden</title>
+<link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css"></head>
+<body class="login-body"><form class="login-card" method="post" action="/login">
+<img src="/static/icon.svg" alt="" width="56" height="56"><h1>QuasselPage</h1>{err}
+<input type="hidden" name="next" value="{html.escape(nxt)}">
+<input type="password" name="password" placeholder="Passwort" autocomplete="current-password" autofocus required>
+<button class="btn primary" type="submit">Anmelden</button></form></body></html>"""
+
+
+def create_app(library: Library | None = None, start_renderer: bool = True,
+               password: str | None = None) -> FastAPI:
+    if password is None:
+        password = os.environ.get("QUASSELPAGE_PASSWORD") or None
+    token = _session_token(password) if password else None
     lib = library or Library()
     renderer = Renderer(lib)
     app = FastAPI(title="QuasselPage", docs_url=None, redoc_url=None)
     app.state.lib = lib
     app.state.renderer = renderer
 
+    app.state.server_mode = token is not None
+
     @app.middleware("http")
-    async def local_only(request: Request, call_next):
+    async def guard(request: Request, call_next):
         # Protect against DNS rebinding and cross-site requests from other web pages.
-        host = (request.headers.get("host") or "").split(":")[0]
-        if host not in ("127.0.0.1", "localhost", "testserver"):
+        host_hdr = request.headers.get("host") or ""
+        host = host_hdr.split(":")[0]
+        if token is None and host not in LOCAL_HOSTS:
             return JSONResponse({"detail": "forbidden host"}, status_code=403)
         origin = request.headers.get("origin")
         if origin and request.method != "GET":
-            o = origin.split("://", 1)[-1].split(":")[0]
-            if o not in ("127.0.0.1", "localhost", "testserver"):
+            o = origin.split("://", 1)[-1]
+            ok = o.split(":")[0] in LOCAL_HOSTS if token is None else o == host_hdr
+            if not ok:
                 return JSONResponse({"detail": "forbidden origin"}, status_code=403)
+        # StaticFiles normalises "a/../b" itself, so check the normalised path
+        # (otherwise /static/vendor/fonts/%2e%2e/... would bypass the login).
+        path = posixpath.normpath(request.url.path or "/")
+        if token is not None and not path.startswith(PUBLIC_PATHS):
+            if not hmac.compare_digest(request.cookies.get(COOKIE, ""), token):
+                if path.startswith("/api/"):
+                    return JSONResponse({"detail": "login required"}, status_code=401)
+                return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
         return await call_next(request)
 
     @app.on_event("startup")
@@ -97,7 +143,31 @@ def create_app(library: Library | None = None, start_renderer: bool = True) -> F
 
     @app.get("/api/status")
     def status():
-        return renderer.status()
+        return {**renderer.status(), "server_mode": app.state.server_mode}
+
+    # ---- login (server mode only) -------------------------------------
+    def _safe_next(nxt: str) -> str:
+        return nxt if nxt.startswith("/") and not nxt.startswith("//") else "/"
+
+    @app.get("/login")
+    def login_form(next: str = "/"):
+        if token is None:
+            return RedirectResponse("/", status_code=303)
+        return HTMLResponse(_login_page(nxt=_safe_next(next)))
+
+    @app.post("/login")
+    async def login(request: Request):
+        if token is None:
+            return RedirectResponse("/", status_code=303)
+        form = await request.form()
+        nxt = _safe_next(str(form.get("next") or "/"))
+        if not hmac.compare_digest(str(form.get("password") or "").encode(), password.encode()):
+            await asyncio.sleep(1.5)                     # slows down guessing
+            return HTMLResponse(_login_page("Falsches Passwort.", nxt), status_code=401)
+        r = RedirectResponse(nxt, status_code=303)
+        r.set_cookie(COOKIE, token, max_age=400 * 86400, httponly=True, samesite="strict",
+                     secure=request.url.scheme == "https")
+        return r
 
     # ---- library -----------------------------------------------------
     @app.get("/api/docs")
@@ -237,9 +307,34 @@ def create_app(library: Library | None = None, start_renderer: bool = True) -> F
         _queue(doc_id)
         return with_progress(lib.meta(doc_id))
 
+    # ---- Android app (scripts/apk-veroeffentlichen.sh puts both files there) ----
+    # Login required like every /api/ path: the owner's APK may contain the server password.
+    def apk_dir() -> Path:
+        return Path(os.environ.get("QUASSELPAGE_APK_DIR") or lib.root.parent / "android")
+
+    @app.get("/api/app")
+    def app_version():
+        try:
+            info = json.loads((apk_dir() / "version.json").read_text(encoding="utf-8"))
+            code, name = int(info["versionCode"]), str(info["versionName"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(404, "Keine App veröffentlicht")
+        if not (apk_dir() / "quasselpage.apk").exists():
+            raise HTTPException(404, "Keine App veröffentlicht")
+        return {"versionCode": code, "versionName": name}
+
+    @app.get("/api/app/quasselpage.apk")
+    def app_apk():
+        p = apk_dir() / "quasselpage.apk"
+        if not p.exists():
+            raise HTTPException(404, "Keine App veröffentlicht")
+        return FileResponse(p, media_type="application/vnd.android.package-archive",
+                            filename="quasselpage.apk", headers={"Cache-Control": "no-store"})
+
     @app.post("/api/quit")
     def quit_app():
-        import os
+        if app.state.server_mode:
+            raise HTTPException(403, "Im Server-Betrieb läuft QuasselPage dauerhaft.")
         import threading
         threading.Timer(0.3, lambda: os._exit(0)).start()
         return {"ok": True}

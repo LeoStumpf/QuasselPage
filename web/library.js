@@ -8,6 +8,7 @@ function say(text, err = false) {
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("Anmeldung nötig"); }
   const body = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
   if (!r.ok) throw new Error(body?.detail || r.statusText);
   return body;
@@ -132,6 +133,8 @@ async function refresh(force = false) {
 async function status() {
   let s;
   try { s = await api("/api/status"); } catch { return; }
+  $("#quit").hidden = !!s.server_mode;     // server keeps running on the home server
+  if (s.server_mode && !appChecked) appOffer();
   const led = $("#led");
   led.className = "led" + (s.busy ? " busy" : s.loaded ? " on" : "");
   $("#tts").textContent = s.busy ? "rendert gerade …"
@@ -139,6 +142,23 @@ async function status() {
     : s.loaded ? "Modell geladen · bereit" : "ruht (lädt bei Bedarf)";
   const n = docs.reduce((a, d) => a + d.n, 0), r = docs.reduce((a, d) => a + Math.min(d.rendered, d.n), 0);
   $("#ttsbar").style.width = n ? `${(100 * r) / n}%` : "0";
+}
+
+// Android app download (server mode, logged in) – not shown inside the app itself,
+// which offers its own updates.
+let appChecked = false;
+async function appOffer() {
+  appChecked = true;
+  if (window.QuasselAndroid) return;
+  try {
+    const r = await fetch("/api/app");
+    if (!r.ok) return;
+    const v = await r.json();
+    const a = $("#getapp");
+    a.textContent = `Android-App laden (${v.versionName})`;
+    a.title = "APK fürs Handy/Tablet im Heimnetz – enthält deinen Zugang, nicht weitergeben";
+    a.hidden = false;
+  } catch { /* no app published */ }
 }
 
 $("#filters").addEventListener("click", (e) => {

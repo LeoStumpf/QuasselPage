@@ -1,0 +1,14 @@
+.venv
+.git
+.pytest_cache
+**/__pycache__
+*.egg-info
+tests
+samples
+data
+TTS-FAVORIT.md
+android
+.env*.local
+CLAUDE.local.md
+.env
+*.env

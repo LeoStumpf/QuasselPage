@@ -1,0 +1,22 @@
+// Top-level build file. The app has no library dependencies: it is a WebView shell around
+// the QuasselPage server plus a small media service (framework APIs only).
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.2'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}
